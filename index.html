@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Smart QR Code Scanner & Google Sheets Logger</title>
+  <meta name="description" content="ระบบสแกน QR Code ผ่านกล้องมือถือ เชื่อมต่อระบบบันทึกข้อมูลลง Google Sheets ด้วย Google Apps Script">
+  
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  
+  <!-- FontAwesome Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  
+  <!-- HTML5 QR Code Library -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <!-- Custom CSS -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Navbar Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">
+          <i class="fa-solid fa-qrcode"></i>
+        </div>
+        <div class="brand-text">
+          <h1>QR Scanner Pro</h1>
+          <span class="sub-title">Google Sheets Sync</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <div id="connectionBadge" class="status-badge offline" title="สถานะการเชื่อมต่อ Google Sheets">
+          <span class="status-dot"></span>
+          <span class="status-text" id="statusText">ไม่ได้ตั้งค่า URL</span>
+        </div>
+        <button id="themeToggleBtn" class="icon-btn" title="เปลี่ยนธีม">
+          <i class="fa-solid fa-moon"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs">
+      <button class="tab-btn active" data-tab="tab-scanner">
+        <i class="fa-solid fa-camera"></i>
+        <span>สแกน QR</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-history">
+        <i class="fa-solid fa-list-check"></i>
+        <span>ประวัติ (<span id="historyCount">0</span>)</span>
+      </button>
+      <button class="tab-btn" data-tab="tab-setup">
+        <i class="fa-solid fa-sliders"></i>
+        <span>ตั้งค่า & Code.gs</span>
+      </button>
+    </nav>
+
+    <!-- Main Content Area -->
+    <main class="content-area">
+
+      <!-- ==================== TAB 1: SCANNER ==================== -->
+      <section id="tab-scanner" class="tab-content active">
+        <!-- Scanner Control Bar -->
+        <div class="card scanner-card">
+          <div class="card-header">
+            <h2><i class="fa-solid fa-expand"></i> กล้องสแกน QR Code</h2>
+            <div class="camera-controls">
+              <select id="cameraSelect" class="custom-select" disabled>
+                <option value="">กำลังค้นหากล้อง...</option>
+              </select>
+              <button id="toggleTorchBtn" class="icon-btn hidden" title="เปิด/ปิด แฟลช">
+                <i class="fa-solid fa-bolt"></i>
+              </button>
+            </div>
+          </div>
+
+          <div class="scanner-viewport-wrapper">
+            <!-- Live QR Camera Container -->
+            <div id="qr-reader" class="qr-viewport"></div>
+
+            <!-- Custom Reticle Scanner Overlay -->
+            <div id="scannerOverlay" class="scanner-overlay">
+              <div class="scan-frame">
+                <span class="corner top-left"></span>
+                <span class="corner top-right"></span>
+                <span class="corner bottom-left"></span>
+                <span class="corner bottom-right"></span>
+                <div class="laser-beam"></div>
+              </div>
+              <p class="scan-hint"><i class="fa-solid fa-hand-pointer"></i> ส่อง QR Code ให้อยู่ในกรอบเพื่อสแกน</p>
+            </div>
+
+            <!-- Start / Stop Overlay controls -->
+            <div id="scannerPlaceholder" class="scanner-placeholder">
+              <div class="placeholder-icon">
+                <i class="fa-solid fa-camera-retro"></i>
+              </div>
+              <p>กดปุ่มด้านล่างเพื่อเริ่มเปิดกล้องสแกน</p>
+              <button id="startScanBtn" class="btn btn-primary btn-lg">
+                <i class="fa-solid fa-play"></i> เปิดกล้องสแกน QR
+              </button>
+            </div>
+          </div>
+
+          <div class="scanner-footer">
+            <button id="stopScanBtn" class="btn btn-danger hidden">
+              <i class="fa-solid fa-stop"></i> ปิดกล้อง
+            </button>
+            
+            <div class="file-upload-wrapper">
+              <label for="qrFileInput" class="btn btn-secondary">
+                <i class="fa-solid fa-file-image"></i> เลือกไฟล์รูปภาพ QR Code
+              </label>
+              <input type="file" id="qrFileInput" accept="image/*" class="hidden-file-input">
+            </div>
+          </div>
+        </div>
+
+        <!-- Scanned Result Card & Data Entry Form -->
+        <div id="resultCard" class="card result-card hidden">
+          <div class="card-header highlight">
+            <h2><i class="fa-solid fa-circle-check text-success"></i> ตรวจพบข้อมูล QR Code!</h2>
+            <span class="timestamp-tag" id="displayTimestamp">-</span>
+          </div>
+
+          <div class="card-body">
+            <!-- Raw QR Display -->
+            <div class="raw-qr-box">
+              <label><i class="fa-solid fa-code"></i> ข้อความที่สแกนได้จาก QR Code:</label>
+              <div class="qr-text-display" id="rawQrText">-</div>
+            </div>
+
+            <hr class="divider">
+
+            <!-- Data Breakdown Form -->
+            <form id="dataForm" onsubmit="return false;">
+              <h3><i class="fa-solid fa-pen-to-square"></i> ยืนยันข้อมูลสำหรับบันทึก Google Sheets</h3>
+              
+              <div class="form-grid">
+                <!-- Auto ID -->
+                <div class="form-group">
+                  <label for="inputAutoId"><i class="fa-solid fa-hashtag"></i> (1) ID อัตโนมัติ</label>
+                  <input type="text" id="inputAutoId" class="form-input readonly" readonly placeholder="REC-0001">
+                </div>
+
+                <!-- Date & Time -->
+                <div class="form-group">
+                  <label for="inputTimestamp"><i class="fa-solid fa-clock"></i> (2) วันที่และเวลา</label>
+                  <input type="text" id="inputTimestamp" class="form-input readonly" readonly>
+                </div>
+
+                <!-- Job Number -->
+                <div class="form-group">
+                  <label for="inputJobNo"><i class="fa-solid fa-file-invoice"></i> เลขรับงาน</label>
+                  <input type="text" id="inputJobNo" class="form-input" placeholder="เช่น JOB-2026-0801">
+                </div>
+
+                <!-- Product Code -->
+                <div class="form-group">
+                  <label for="inputProductCode"><i class="fa-solid fa-box-archive"></i> รหัสสินค้า</label>
+                  <input type="text" id="inputProductCode" class="form-input" placeholder="เช่น PRD-9981">
+                </div>
+
+                <!-- Quantity -->
+                <div class="form-group">
+                  <label for="inputQuantity"><i class="fa-solid fa-calculator"></i> จำนวน</label>
+                  <input type="number" id="inputQuantity" class="form-input" min="1" value="1">
+                </div>
+
+                <!-- Repairer Name -->
+                <div class="form-group">
+                  <label for="inputRepairer"><i class="fa-solid fa-user-gear"></i> ผู้ซ่อม / ช่างเทคนิค</label>
+                  <input type="text" id="inputRepairer" class="form-input" placeholder="เช่น ช่างสมชาย">
+                </div>
+              </div>
+
+              <!-- Action Buttons -->
+              <div class="form-actions">
+                <button type="button" id="saveSheetBtn" class="btn btn-success btn-lg flex-1">
+                  <i class="fa-solid fa-cloud-arrow-up"></i> บันทึกลง Google Sheets
+                </button>
+                <button type="button" id="scanAgainBtn" class="btn btn-secondary">
+                  <i class="fa-solid fa-rotate-right"></i> สแกนใหม่
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: HISTORY ==================== -->
+      <section id="tab-history" class="tab-content">
+        <div class="card">
+          <div class="card-header">
+            <h2><i class="fa-solid fa-clock-rotate-left"></i> ประวัติการสแกน QR Code</h2>
+            <div class="history-actions">
+              <button id="exportCsvBtn" class="btn btn-sm btn-secondary">
+                <i class="fa-solid fa-file-csv"></i> ส่งออก CSV
+              </button>
+              <button id="clearHistoryBtn" class="btn btn-sm btn-outline-danger">
+                <i class="fa-solid fa-trash-can"></i> ล้างประวัติ
+              </button>
+            </div>
+          </div>
+
+          <div class="card-body">
+            <div class="filter-bar">
+              <div class="search-box">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <input type="text" id="historySearchInput" placeholder="ค้นหาเลขงาน, รหัสสินค้า, ผู้ซ่อม...">
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>วัน-เวลา</th>
+                    <th>เลขรับงาน</th>
+                    <th>รหัสสินค้า</th>
+                    <th>จำนวน</th>
+                    <th>ผู้ซ่อม</th>
+                    <th>สถานะ</th>
+                    <th>การกระทำ</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody">
+                  <tr class="empty-row">
+                    <td colspan="8"><i class="fa-regular fa-folder-open"></i> ยังไม่มีประวัติการสแกน</td>
+                  </tr>
+                </tbody>
+                <!-- Dynamic Footer Summary Row -->
+                <tfoot id="historyTableFoot">
+                  <tr class="summary-row">
+                    <td colspan="4" class="text-right"><strong><i class="fa-solid fa-calculator"></i> รวมทั้งหมด:</strong></td>
+                    <td id="totalQuantityCell" class="total-highlight"><strong>0</strong></td>
+                    <td colspan="3" id="totalRecordsCell" class="summary-meta"><strong>(0 รายการ)</strong></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: SETUP & CODE.GS ==================== -->
+      <section id="tab-setup" class="tab-content">
+        <!-- Configuration Box -->
+        <div class="card">
+          <div class="card-header">
+            <h2><i class="fa-solid fa-link"></i> เชื่อมต่อ Google Apps Script Web App</h2>
+          </div>
+          <div class="card-body">
+            <div class="form-group">
+              <label for="webAppUrlInput">
+                <strong>Google Apps Script Web App URL:</strong>
+              </label>
+              <div class="input-with-button">
+                <input type="url" id="webAppUrlInput" class="form-input" placeholder="https://script.google.com/macros/s/AKfycbx.../exec">
+                <button id="saveUrlBtn" class="btn btn-primary">
+                  <i class="fa-solid fa-floppy-disk"></i> บันทึก URL
+                </button>
+                <button id="testUrlBtn" class="btn btn-secondary">
+                  <i class="fa-solid fa-vial"></i> ทดสอบสอบสาย
+                </button>
+              </div>
+              <p class="help-text">
+                <i class="fa-solid fa-circle-info"></i> วาง Web App URL ที่ได้จากการ Deploy Google Apps Script ในช่องนี้เพื่อให้ระบบส่งข้อมูลอัตโนมัติ
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instructions & Code.gs Generator -->
+        <div class="card">
+          <div class="card-header">
+            <h2><i class="fa-solid fa-code"></i> ไฟล์ Code.gs (สำหรับ Google Apps Script)</h2>
+            <button id="copyCodeGsBtn" class="btn btn-sm btn-success">
+              <i class="fa-solid fa-copy"></i> คัดลอก Code.gs
+            </button>
+          </div>
+          <div class="card-body">
+            <p>คัดลอกซอร์สโค้ดภาษา Google Apps Script ด้านล่างไปวางในแผ่นงาน Google Sheets ของคุณ:</p>
+            
+            <div class="code-container">
+              <pre><code id="codeGsSnippet">// โหลดโค้ดภาษา Google Apps Script (Code.gs)...</code></pre>
+            </div>
+
+            <hr class="divider">
+
+            <h3><i class="fa-solid fa-list-ol"></i> ขั้นตอนการติดตั้งอย่างง่าย (Step-by-Step)</h3>
+            <ol class="step-list">
+              <li>
+                <div class="step-num">1</div>
+                <div class="step-desc">
+                  <strong>สร้าง Google Sheet ใหม่:</strong> เปิด <a href="https://sheets.new" target="_blank" rel="noopener">Google Sheets</a> แล้วสร้างตารางใหม่
+                </div>
+              </li>
+              <li>
+                <div class="step-num">2</div>
+                <div class="step-desc">
+                  <strong>เปิด Apps Script:</strong> ไปที่เมนู <code>ส่วนขยาย (Extensions)</code> &rarr; <code>Apps Script</code>
+                </div>
+              </li>
+              <li>
+                <div class="step-num">3</div>
+                <div class="step-desc">
+                  <strong>วาง Code.gs:</strong> ลบโค้ดเดิมในไฟล์ <code>Code.gs</code> ออกทั้งหมด แล้ววางโค้ดที่คัดลอกจากปุ่มด้านบนลงไป
+                </div>
+              </li>
+              <li>
+                <div class="step-num">4</div>
+                <div class="step-desc">
+                  <strong>ทําการส่งใช้ (Deploy):</strong> กดปุ่ม <code>การจัดส่งใหม่ (New deployment)</code> &rarr; เลือกประเภท <code>เว็บแอป (Web app)</code>
+                </div>
+              </li>
+              <li>
+                <div class="step-num">5</div>
+                <div class="step-desc">
+                  <strong>ตั้งค่าสิทธิ์การเข้าถึง:</strong> 
+                  <ul>
+                    <li>ผู้ดำเนินงานในฐานะ (Execute as): <code>ฉัน (Me)</code></li>
+                    <li>ผู้มีสิทธิ์เข้าถึง (Who has access): <strong><code>ทุกคน (Anyone)</code></strong> <span class="badge badge-warning">สำคัญมาก</span></li>
+                  </ul>
+                </div>
+              </li>
+              <li>
+                <div class="step-num">6</div>
+                <div class="step-desc">
+                  <strong>คัดลอก URL:</strong> กด Deploy ให้สิทธิ์และคัดลอก <strong>Web app URL</strong> นำมาวางในช่อง <em>Google Apps Script Web App URL</em> ด้านบนแล้วกดบันทึก!
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <!-- App Main Script -->
+  <script src="app.js"></script>
+</body>
+</html>
